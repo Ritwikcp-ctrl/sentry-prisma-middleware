@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
+  startClientActivity,
   startTransactionActivity,
   executeStatement,
 } from '@prisma/orm-framework/components/runtime';
@@ -89,6 +90,32 @@ describe('span tree', () => {
     expect(fake().spans.every(s => s.ended)).toBe(true);
   });
 
+  it('nests transaction -> orm-call -> statement via the framework runner', async () => {
+    const { context } = makeRunnerContext();
+    const mw = sentryMiddleware();
+
+    const tx = await startTransactionActivity({
+      middleware: [mw], context, parent: undefined, holdFinishedChildren: true,
+    });
+    const orm = await startClientActivity(
+      { kind: 'orm-call', contentHash: async () => 'orm-hash' },
+      { middleware: [mw], context, parent: tx, holdFinishedChildren: true },
+    );
+    await executeStatement(
+      { middleware: [mw], plan, context, parent: orm },
+      async () => ({ affectedRows: 0 }),
+    );
+    await orm.end({ outcome: 'succeeded', result: null });
+    await tx.end({ by: 'commit', outcome: 'succeeded' });
+
+    expect(fake().spans.map(s => ({ name: s.name, parent: s.parent }))).toEqual([
+      { name: 'db.prisma.transaction', parent: undefined },
+      { name: 'db.prisma.orm-call',    parent: 'db.prisma.transaction' },
+      { name: 'db.prisma.statement',   parent: 'db.prisma.orm-call' },
+    ]);
+    expect(fake().spans.every(s => s.ended)).toBe(true);
+  });
+
   it('still nests when shouldTrace skips an orm-call ancestor', async () => {
     const { context } = makeRunnerContext();
     const mw = sentryMiddleware({ shouldTrace: (a) => a.kind !== 'orm-call' });
@@ -96,19 +123,23 @@ describe('span tree', () => {
     const tx = await startTransactionActivity({
       middleware: [mw], context, parent: undefined, holdFinishedChildren: true,
     });
-    const orm = await startTransactionActivity({
-      middleware: [mw], context, parent: tx, holdFinishedChildren: false,
-    });
+    const orm = await startClientActivity(
+      { kind: 'orm-call', contentHash: async () => 'orm-hash' },
+      { middleware: [mw], context, parent: tx, holdFinishedChildren: true },
+    );
     await executeStatement(
       { middleware: [mw], plan, context, parent: orm },
       async () => ({ affectedRows: 0 }),
     );
-    await orm.end({ by: 'commit', outcome: 'succeeded' });
+    await orm.end({ outcome: 'succeeded', result: null });
     await tx.end({ by: 'commit', outcome: 'succeeded' });
 
-    const statement = fake().spans.find(s => s.parent === 'db.prisma.transaction');
-    expect(statement).toBeDefined();
+    expect(fake().spans.map(s => ({ name: s.name, parent: s.parent }))).toEqual([
+      { name: 'db.prisma.transaction', parent: undefined },
+      { name: 'db.prisma.statement',   parent: 'db.prisma.transaction' },
+    ]);
     expect(fake().spans.some(s => s.name === 'db.prisma.orm-call')).toBe(false);
+    expect(fake().spans.every(s => s.ended)).toBe(true);
   });
 });
 
@@ -140,10 +171,6 @@ describe('span naming', () => {
     expect(span.attributes['prisma.activity.id']).toBe('stmt-sql');
   });
 
-  // NEW — closes the untested branch of the db.system.name mapping.
-  // The middleware only rewrites `postgres` → `postgresql`; every other
-  // target must pass through unchanged, or non-postgres users see a
-  // mangled attribute.
   it('passes non-postgres targets through db.system.name unchanged', async () => {
     const { context } = makeHookContext();
     const mw = sentryMiddleware();
@@ -164,9 +191,6 @@ describe('span naming', () => {
 
 // stopped = OK, failed = ERROR, no captureException 
 describe('outcome mapping', () => {
-  // NEW — closes the untested `succeeded` branch. Every runner-driven test
-  // produces succeeded outcomes, but none of them assert status.code === 1,
-  // so a regression from code 1 → code 2 would go unnoticed.
   it('marks succeeded statements OK', async () => {
     const { context } = makeHookContext();
     const mw = sentryMiddleware();
@@ -335,7 +359,7 @@ describe('finalized outcomes', () => {
   });
 });
 
-// Edge cases (closes the "not tested" gaps) 
+// Edge cases
 describe('edge cases', () => {
   it('does not fail the query if startInactiveSpan throws', async () => {
     const throwingFake = createFakeSentry();
@@ -373,73 +397,40 @@ describe('edge cases', () => {
     expect(fake().spans).toHaveLength(0);
   });
 
-//   it('produces independent span trees for concurrent transactions', async () => {
-//     const { context } = makeRunnerContext();
-//     const mw = sentryMiddleware();
+  it('produces independent span trees for parallel transactions', async () => {
+    const { context } = makeRunnerContext();
+    const mw = sentryMiddleware();
 
-//     const txA = await startTransactionActivity({
-//       middleware: [mw], context, parent: undefined, holdFinishedChildren: true,
-//     });
-//     const txB = await startTransactionActivity({
-//       middleware: [mw], context, parent: undefined, holdFinishedChildren: true,
-//     });
+    const txA = await startTransactionActivity({
+      middleware: [mw], context, parent: undefined, holdFinishedChildren: true,
+    });
+    const txB = await startTransactionActivity({
+      middleware: [mw], context, parent: undefined, holdFinishedChildren: true,
+    });
 
-//     await executeStatement(
-//       { middleware: [mw], plan, context, parent: txA },
-//       async () => ({ affectedRows: 0 }),
-//     );
-//     await executeStatement(
-//       { middleware: [mw], plan, context, parent: txB },
-//       async () => ({ affectedRows: 0 }),
-//     );
+    // TRUE parallel — both statements in flight at the same time.
+    await Promise.all([
+      executeStatement(
+        { middleware: [mw], plan, context, parent: txA },
+        async () => ({ affectedRows: 0 }),
+      ),
+      executeStatement(
+        { middleware: [mw], plan, context, parent: txB },
+        async () => ({ affectedRows: 0 }),
+      ),
+    ]);
 
-//     await txA.end({ by: 'commit', outcome: 'succeeded' });
-//     await txB.end({ by: 'commit', outcome: 'succeeded' });
+    await txA.end({ by: 'commit', outcome: 'succeeded' });
+    await txB.end({ by: 'commit', outcome: 'succeeded' });
 
-//     const transactions = fake().spans.filter(s => s.op === 'db.prisma.transaction');
-//     const statements   = fake().spans.filter(s => s.op === 'db.prisma.statement');
-//     expect(transactions).toHaveLength(2);
-//     expect(statements).toHaveLength(2);
-
-//     for (const stmt of statements) expect(stmt.parent).toBe('db.prisma.transaction');
-//     for (const tx of transactions) expect(tx.parent).toBeUndefined();
-//     expect(fake().spans.every(s => s.ended)).toBe(true);
-//   });
-    
-it('produces independent span trees for parallel transactions', async () => {
-  const { context } = makeRunnerContext();
-  const mw = sentryMiddleware();
-
-  const txA = await startTransactionActivity({
-    middleware: [mw], context, parent: undefined, holdFinishedChildren: true,
+    const transactions = fake().spans.filter(s => s.op === 'db.prisma.transaction');
+    const statements   = fake().spans.filter(s => s.op === 'db.prisma.statement');
+    expect(transactions).toHaveLength(2);
+    expect(statements).toHaveLength(2);
+    for (const stmt of statements) expect(stmt.parent).toBe('db.prisma.transaction');
+    for (const tx of transactions) expect(tx.parent).toBeUndefined();
+    expect(fake().spans.every(s => s.ended)).toBe(true);
   });
-  const txB = await startTransactionActivity({
-    middleware: [mw], context, parent: undefined, holdFinishedChildren: true,
-  });
-
-  // TRUE parallel — both statements in flight at the same time.
-  await Promise.all([
-    executeStatement(
-      { middleware: [mw], plan, context, parent: txA },
-      async () => ({ affectedRows: 0 }),
-    ),
-    executeStatement(
-      { middleware: [mw], plan, context, parent: txB },
-      async () => ({ affectedRows: 0 }),
-    ),
-  ]);
-
-  await txA.end({ by: 'commit', outcome: 'succeeded' });
-  await txB.end({ by: 'commit', outcome: 'succeeded' });
-
-  const transactions = fake().spans.filter(s => s.op === 'db.prisma.transaction');
-  const statements   = fake().spans.filter(s => s.op === 'db.prisma.statement');
-  expect(transactions).toHaveLength(2);
-  expect(statements).toHaveLength(2);
-  for (const stmt of statements) expect(stmt.parent).toBe('db.prisma.transaction');
-  for (const tx of transactions) expect(tx.parent).toBeUndefined();
-  expect(fake().spans.every(s => s.ended)).toBe(true);
-});
 
   it('handles orm-call succeeded outcome', async () => {
     const { context } = makeHookContext();
@@ -522,7 +513,7 @@ describe('row counts and outcome branches', () => {
     await mw.activityStarted!(activity, context);
     await mw.activityEnded!(
       activity,
-      { outcome: 'succeeded', returns: 'rows', rowCount: 5 } as any,
+      { kind: 'statement', outcome: 'succeeded', latencyMs: 1, source: 'driver', returns: 'rows', rowCount: 5 } as any,
       context,
     );
 
@@ -538,7 +529,7 @@ describe('row counts and outcome branches', () => {
     await mw.activityStarted!(activity, context);
     await mw.activityEnded!(
       activity,
-      { outcome: 'succeeded', returns: 'stats', stats: { affectedRows: 3 } } as any,
+      { kind: 'statement', outcome: 'succeeded', latencyMs: 1, source: 'driver', returns: 'stats', stats: { affectedRows: 3 } } as any,
       context,
     );
 
