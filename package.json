@@ -1,6 +1,6 @@
 {
   "name": "prisma-orm-sentry",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Sentry middleware for Prisma ORM 8. Maps Prisma activity trees to Sentry span trees with filtering and custom attributes.",
   "author": "Tejas|Developer",
   "license": "ISC",
@@ -13,12 +13,10 @@
       "default": "./dist/sentry-middleware.js"
     }
   },
-  
   "files": [
     "dist",
     "README.md"
   ],
-
   "keywords": [
     "prisma",
     "prisma-orm-extension",
@@ -32,7 +30,6 @@
     "type": "git",
     "url": "git+https://github.com/Ritwikcp-ctrl/sentry-prisma-middleware.git"
   },
-  
   "engines": {
     "node": ">=22.18.0"
   },
