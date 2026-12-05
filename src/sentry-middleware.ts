@@ -1,47 +1,48 @@
 /**
  * Sentry middleware for Prisma ORM 8 (SQL family).
  *
- * Resolves all seven review rounds. 
+ * Maps Prisma's activity tree (`transaction` -> `orm-call` -> `statement`)
+ * to Sentry spans with filtering, custom attributes, SQL naming, and honest
+ * outcome reporting.
  */
 
 import * as Sentry from '@sentry/node';
-import type { SqlMiddleware } from '@prisma/orm-family-sql/runtime';
+import type {
+  Activity,
+  ActivityEndedResult,
+  ActivityFinalizedResult,
+  SqlMiddleware,
+  SqlMiddlewareContext,
+} from '@prisma/orm-family-sql/runtime';
 
+export type RuntimeActivity = Activity;
+export type { SqlMiddleware };
 
-type RuntimeActivity        = Parameters<NonNullable<SqlMiddleware['activityStarted']>>[0];
-type ActivityContext        = Parameters<NonNullable<SqlMiddleware['activityStarted']>>[1];
-type ActivityEndedResult    = Parameters<NonNullable<SqlMiddleware['activityEnded']>>[1];
-type ActivityFinalizedResult = Parameters<NonNullable<SqlMiddleware['activityFinalized']>>[1];
-
+type ActivityContext = NonNullable<SqlMiddlewareContext['parent']>;
 
 const SENTRY = Symbol('sentry-prisma');
 
-
-type SpanCtx = {
-  state(key: symbol): Record<string | symbol, unknown>;
-  parent?: SpanCtx | undefined;
-};
-
-
+/** Configuration options for {@link sentryMiddleware}. */
 export interface SentryMiddlewareOptions {
+  /** Return `false` to skip creating a Sentry span for an activity. */
   shouldTrace?: (activity: RuntimeActivity) => boolean;
 
+  /** Extra attributes attached when an activity span starts. */
   customAttributes?: (activity: RuntimeActivity) => Record<string, string | number | boolean>;
 
-  
+  /** When `true`, root activities start a new trace instead of attaching to the active Sentry span. */
   startNewTrace?: boolean;
 
+  /** Prefix used for Sentry span names and `op` values (default: `'db.prisma'`). */
   opPrefix?: string;
 }
 
-
-function spanOf(ctx: SpanCtx | undefined): Sentry.Span | undefined {
+function spanOf(ctx: ActivityContext | undefined): Sentry.Span | undefined {
   return ctx?.state(SENTRY)['span'] as Sentry.Span | undefined;
 }
 
-
-function nearestSpan(ctx: SpanCtx | undefined): Sentry.Span | undefined {
-  let cur: SpanCtx | undefined = ctx;
+function nearestSpan(ctx: ActivityContext | undefined): Sentry.Span | undefined {
+  let cur: ActivityContext | undefined = ctx;
   while (cur !== undefined) {
     const span = spanOf(cur);
     if (span !== undefined) return span;
@@ -49,14 +50,6 @@ function nearestSpan(ctx: SpanCtx | undefined): Sentry.Span | undefined {
   }
   return undefined;
 }
-
-// Centralized widening: ActivityContext is structurally a SpanCtx, but its
-// `contract` field (unknown) differs from SqlMiddlewareContext's (Contract).
-// One cast here keeps every hook body free of casts.
-function asSpanCtx(ctx: ActivityContext): SpanCtx {
-  return ctx as unknown as SpanCtx;
-}
-
 
 function recordLatency(span: Sentry.Span, result: unknown): void {
   if (typeof result !== 'object' || result === null) return;
@@ -108,7 +101,7 @@ function applyFinalizedOutcome(span: Sentry.Span, result: ActivityFinalizedResul
   recordLatency(span, result);
 }
 
-function warn(ctx: ActivityContext, message: string, err: unknown): void {
+function warn(ctx: SqlMiddlewareContext, message: string, err: unknown): void {
   try {
     ctx.log?.warn?.({
       middleware: 'sentry-middleware',
@@ -123,15 +116,14 @@ function warn(ctx: ActivityContext, message: string, err: unknown): void {
   }
 }
 
-
-function resolveParentSpan(ctx: ActivityContext, startNewTrace: boolean): Sentry.Span | null {
-  const prismaParent = nearestSpan(asSpanCtx(ctx).parent);
+function resolveParentSpan(ctx: SqlMiddlewareContext, startNewTrace: boolean): Sentry.Span | null {
+  const prismaParent = nearestSpan(ctx.parent);
   if (prismaParent !== undefined) return prismaParent;
-  if (startNewTrace) return null;                 // explicit new trace
-  return Sentry.getActiveSpan() ?? null;          // attach or root
+  if (startNewTrace) return null; // explicit new trace
+  return Sentry.getActiveSpan() ?? null; // attach or root
 }
 
-//  Factory
+/** Creates a Prisma 8 SQL middleware that records activities as Sentry spans. */
 export function sentryMiddleware(options: SentryMiddlewareOptions = {}): SqlMiddleware {
   const {
     shouldTrace      = () => true,
@@ -144,19 +136,16 @@ export function sentryMiddleware(options: SentryMiddlewareOptions = {}): SqlMidd
     name: 'sentry-middleware',
     familyId: 'sql',
 
-    
     async activityStarted(activity, ctx) {
       try {
         if (!shouldTrace(activity)) return;
 
-        
         const parentSpan = resolveParentSpan(ctx, startNewTrace);
         const forceTransaction = parentSpan === null;
 
-       
         let attrs: Record<string, string | number | boolean> = {};
         try {
-          attrs = customAttributes(activity);
+          attrs = customAttributes(activity) ?? {};
         } catch (err) {
           warn(ctx, 'customAttributes threw; using empty attributes', err);
         }
@@ -167,56 +156,58 @@ export function sentryMiddleware(options: SentryMiddlewareOptions = {}): SqlMidd
           parentSpan,
           forceTransaction,
           attributes: {
+            ...attrs,
             'prisma.activity.kind': activity.kind,
             'prisma.activity.id':   activity.id,
-            ...attrs,
           },
         });
 
-       
-        asSpanCtx(ctx).state(SENTRY)['span'] = span;
+        ctx.state(SENTRY)['span'] = span;
       } catch (err) {
         warn(ctx, 'activityStarted failed; query will proceed untraced', err);
       }
     },
 
-    
     beforeEncode(plan, ctx) {
       try {
-        const span = spanOf(asSpanCtx(ctx));
+        const span = spanOf(ctx);
         if (span === undefined) return;
 
-       
         span.updateName(plan.sql);
         span.setAttribute('db.query.text', plan.sql);
-        span.setAttribute(
-          'db.system.name',
-          plan.meta.target === 'postgres' ? 'postgresql' : plan.meta.target,
-        );
+
+        const target = plan.meta?.target;
+        if (typeof target === 'string') {
+          span.setAttribute(
+            'db.system.name',
+            target === 'postgres' ? 'postgresql' : target,
+          );
+        }
       } catch (err) {
         warn(ctx, 'beforeEncode failed; query will proceed', err);
       }
     },
 
-  
     async activityEnded(activity, result, ctx) {
       if (activity.kind === 'transaction') return; // finalized handles txs
 
       let span: Sentry.Span | undefined;
       try {
-        span = spanOf(asSpanCtx(ctx));
+        span = spanOf(ctx);
         if (span === undefined) return;
 
-        const r = result as unknown as {
-          returns?: 'rows' | 'stats';
-          rowCount?: number;
-          stats?: { affectedRows?: number };
-        };
-        if (r.returns === 'rows' && typeof r.rowCount === 'number') {
-          span.setAttribute('db.response.returned_rows', r.rowCount);
-        }
-        if (r.returns === 'stats' && typeof r.stats?.affectedRows === 'number') {
-          span.setAttribute('db.response.affected_rows', r.stats.affectedRows);
+        if (result.kind === 'statement' || activity.kind === 'statement') {
+          const r = result as unknown as {
+            returns?: 'rows' | 'stats';
+            rowCount?: number;
+            stats?: { affectedRows?: number };
+          };
+          if (r.returns === 'rows' && typeof r.rowCount === 'number') {
+            span.setAttribute('db.response.returned_rows', r.rowCount);
+          }
+          if (r.returns === 'stats' && typeof r.stats?.affectedRows === 'number') {
+            span.setAttribute('db.response.affected_rows', r.stats.affectedRows);
+          }
         }
 
         applyEndedOutcome(span, result);
@@ -224,23 +215,30 @@ export function sentryMiddleware(options: SentryMiddlewareOptions = {}): SqlMidd
         warn(ctx, 'activityEnded failed', err);
       } finally {
         // Always end the span, even if status-setting threw.
-        try { span?.end(); } catch {  }
+        try {
+          span?.end();
+        } catch {
+          // Ending a span must never break the query.
+        }
       }
     },
 
-    
     async activityFinalized(activity, result, ctx) {
       if (activity.kind !== 'transaction') return;
 
       let span: Sentry.Span | undefined;
       try {
-        span = spanOf(asSpanCtx(ctx));
+        span = spanOf(ctx);
         if (span === undefined) return;
         applyFinalizedOutcome(span, result);
       } catch (err) {
         warn(ctx, 'activityFinalized failed', err);
       } finally {
-        try { span?.end(); } catch {  }
+        try {
+          span?.end();
+        } catch {
+          // Ending a span must never break transaction finalization.
+        }
       }
     },
   };

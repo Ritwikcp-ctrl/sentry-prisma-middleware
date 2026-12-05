@@ -7,6 +7,12 @@
   "type": "module",
   "main": "./dist/sentry-middleware.js",
   "types": "./dist/sentry-middleware.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/sentry-middleware.d.ts",
+      "default": "./dist/sentry-middleware.js"
+    }
+  },
   
   "files": [
     "dist",
@@ -33,6 +39,7 @@
   "scripts": {
     "clean": "rimraf dist",
     "build": "npm run clean && tsc",
+    "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm run build",
     "test": "vitest run",
     "test:watch": "vitest"
