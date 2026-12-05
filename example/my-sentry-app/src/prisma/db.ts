@@ -2,7 +2,7 @@ import 'dotenv/config';
 import * as Sentry from '@sentry/node';
 import postgres from '@prisma/orm-postgres/runtime';
 import { contractFromJson } from '@prisma/orm-postgres/static';
-import { sentryMiddleware } from 'sentry-prisma-middleware';
+import { sentryMiddleware } from 'prisma-orm-sentry';
 import type { Contract } from './contract.d';
 import contractJson from './contract.json' with { type: 'json' };
 

@@ -1,35 +1,8 @@
-import dotenv from 'dotenv';
-dotenv.config({ path: '../../.env' });
+import 'dotenv/config';
 import * as Sentry from '@sentry/node';
-import postgres from '@prisma/orm-postgres/runtime';
-import { contractFromJson } from '@prisma/orm-postgres/static';
-import { sentryMiddleware } from '../../../../dist/sentry-middleware.js';
-import type { Contract } from '../prisma/contract.d';
-import contractJson from '../prisma/contract.json' with { type: 'json' };
-
-Sentry.init({
-  dsn: process.env.SENTRY_DSN,
-  tracesSampleRate: 1.0,
-});
-
-const contract = contractFromJson<Contract>(contractJson);
-
-export const db = postgres({
-  contract,
-  url: process.env.DATABASE_URL!,
-  middleware: [
-    sentryMiddleware({
-      shouldTrace: () => true,
-      startNewTrace: true,
-    }),
-  ],
-});
+import { db } from './db.ts';
 
 async function main() {
-  // Pass the connection string here to resolve the binding
-  console.log('DATABASE_URL is:', process.env.DATABASE_URL);
-  await db.connect({ url: process.env.DATABASE_URL! });
-
   console.log('Test 1: successful transaction');
 
   await db.transaction(async (tx) => {

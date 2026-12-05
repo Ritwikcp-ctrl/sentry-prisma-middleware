@@ -1,40 +1,46 @@
-# Sentry Middleware Test App
-This is a runnable Prisma 8 application used to test and verify the `sentry-prisma-middleware` package locally.
+# Sentry Middleware Example App
+
+This is a runnable Prisma 8 application used to test and verify the `prisma-orm-sentry` package locally.
 
 It demonstrates the middleware capturing the Prisma 8 activity tree and mapping it to Sentry spans (`transaction` → `orm-call` → `statement`).
 
 ## Prerequisites
 
 - **Node.js**: `v22.18.0` or newer (required by Prisma 8)
-- **Database**: A PostgreSQL database (we recommend [Prisma Postgres](https://www.prisma.io/postgres))
-- **Sentry**: A free Sentry account and project DSN
+- **Database**: A PostgreSQL >= 15 database (e.g. [Prisma Postgres](https://www.prisma.io/postgres))
+- **Sentry**: A Sentry account and project DSN
 
 ## Setup
 
-1. **Install dependencies:**
+1. **Build the root package and install dependencies:**
+
    ```bash
+   npm run build --prefix ../..
    npm install
+   ```
 
-# Configure environment variables:
-Copy the example file and fill in your credentials.
-```command
-cp .env.example .env
-```
+2. **Configure environment variables:**
 
-# Add your database URL and Sentry DSN to .env:
-```ts
-DATABASE_URL="postgres://..."
-SENTRY_DSN="https://...@o....ingest.sentry.io/..."
-```
+   Copy `.env.example` to `.env` and fill in your credentials:
 
-# Intialize the database:
-```ts
-npx prisma db init
-```
+   ```bash
+   cp .env.example .env
+   ```
 
-# Run this test script:
-```
-npx tsx src/prisma/test-sentry.ts
-```
+   ```env
+   DATABASE_URL="postgresql://..."
+   SENTRY_DSN="https://...@o....ingest.sentry.io/..."
+   ```
 
-### for sentry dsn , got sentry site do signup and get your url.
+3. **Initialize the database:**
+
+   ```bash
+   npx prisma db init
+   ```
+
+4. **Run the example or end-to-end verification script:**
+
+   ```bash
+   npm start
+   npm run test:e2e
+   ```
