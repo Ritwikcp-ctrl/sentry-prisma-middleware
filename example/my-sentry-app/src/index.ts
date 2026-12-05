@@ -16,9 +16,9 @@ async function main() {
   });
   console.log('Transaction complete.');
 
-  // Scenario 3: a query that actually throws
+  // Scenario 3: a query that actually throws (RUNTIME.NO_ROWS)
   try {
-    await db.orm.public.User.where({ id: -1 }).first();
+    await db.orm.public.User.where({ id: -1 }).firstOrThrow();
   } catch (error) {
     console.log('Expected failure captured:', (error as Error).message);
   }
