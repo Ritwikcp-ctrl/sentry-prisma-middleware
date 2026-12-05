@@ -4,13 +4,13 @@ A community middleware for [Prisma ORM 8](https://www.prisma.io/) that maps Pris
 
 ## Why this exists
 
-Prisma ORM 8 introduced a new middleware architecture based on an activity tree (`transaction` → `orm-call` → `statement`). Sentry's built-in `prismaIntegration` is a black box — you can't filter noisy queries or inject business context into the spans.
+Prisma ORM 8 introduced a middleware architecture based on an activity tree (`transaction` → `orm-call` → `statement`). Sentry's built-in `prismaIntegration` is a black box — you can't filter noisy queries or inject business context into the spans.
 
-This middleware hooks directly into Prisma's `activityStarted`, `beforeEncode`, `activityEnded`, and `activityFinalized` lifecycle events, giving you programmatic control over exactly what gets sent to Sentry.
+This middleware hooks directly into Prisma's `activityStarted`, `beforeEncode`, `activityEnded`, and `activityFinalized` lifecycle events, giving you programmatic control over what gets sent to Sentry.
 
 ## Key features
 
-- **Query filtering (`shouldTrace`)** — Exclude health checks, background polling, or specific tables to save Sentry quota.
+- **Query filtering (`shouldTrace`)** — Exclude health checks, background polling, or specific activities to save Sentry quota.
 - **Business context (`customAttributes`)** — Attach custom tags (`tenant_id`, `user_id`, `env`) to every database span. The function receives the `activity`, so you can read Prisma 8 annotations.
 - **Native activity mapping** — Mirrors Prisma's real activity tree, including ORM calls, single-row update transactions, and `db.transaction()` blocks.
 - **SQL-aware naming** — Statement spans are renamed to the **SQL text** (with placeholders) in `beforeEncode`, so Sentry can aggregate the same query across requests. The activity id is preserved as `prisma.activity.id`; SQL text is also available as `db.query.text`.
@@ -25,14 +25,14 @@ npm install prisma-orm-sentry
 
 **Peer dependencies:**
 
-- `@prisma/orm-family-sql` `^8.0.0-rc.19` — the base SQL-family package re-exported by both the Postgres and SQLite adapters. You do **not** need to install the Postgres adapter unless you use it.
+- `@prisma/orm-family-sql` `^8.0.0-rc.19` — the base SQL-family package re-exported by both the Postgres and SQLite adapters. You do **not** need to install it separately when using `@prisma/orm-postgres` or `@prisma/orm-sqlite`.
 - `@sentry/node` `^11.8.0`
 
 **Node.js requirement:** `>=22.18.0` (Prisma 8 runtime requirement).
 
 ## Usage
 
-Register the middleware when you create your Prisma client.
+Register the middleware when you create your Prisma client:
 
 ```typescript
 import 'dotenv/config';
@@ -76,36 +76,19 @@ export const db = postgres({
 ```
 
 ## Options
-```
-Option              Type                               Default               Description
 
-shouldTrace         (activity: RuntimeActivity)       () => true           Return `false` to prevent a span from being 
-                    => boolean`                                             created for a specific activity
-
-customAttributes    (activity: RuntimeActivity)       () => ({})            Extra span attributes. Receives the 
-                    => Record<string,                                       `activity` so you can read annotations
-                    string \| number \| boolean>
-                    
-startNewTrace       boolean                            false                 When `true`, root activities force a new 
-                                                                             trace (`parentSpan: null`, `forceTransaction: true`).
-                                                                             When `false`, the middleware follows a single rule:
-                                                                             attach to the active Sentry span if one exists, otherwise start a root transaction.
-
-                 
-opPrefix           string                            db.prisma               Prefix used for Sentry span names and 
-                                                                             operations (e.g. `db.prisma.statement`)
-
-```
-<<<<<<< HEAD
-
-=======
->>>>>>> 9be12a8 (docs: add Sentry.flush() tip and end-to-end verification notes)
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `shouldTrace` | `(activity: RuntimeActivity) => boolean` | `() => true` | Return `false` to prevent a span from being created for a specific activity. |
+| `customAttributes` | `(activity: RuntimeActivity) => Record<string, string \| number \| boolean>` | `() => ({})` | Extra span attributes. Receives the `activity` so you can read annotations. |
+| `startNewTrace` | `boolean` | `false` | When `true`, root activities force a new trace (`parentSpan: null`, `forceTransaction: true`). When `false`, attaches to the active Sentry span if one exists, otherwise starts a root transaction. |
+| `opPrefix` | `string` | `'db.prisma'` | Prefix used for Sentry span names and operations (e.g. `db.prisma.statement`). |
 
 ## How it maps to Sentry
 
-Prisma 8 executes queries in a tree. The shapes below have been verified against a real Sentry project and a real PostgreSQL database. The middleware mirrors whatever tree Prisma emits.
+Prisma 8 executes queries in a tree. The shapes below have been verified against a real Sentry project and a real PostgreSQL database, as well as the Prisma 8 framework runner in tests.
 
-**1. `db.transaction(fn)` with two queries** — the transaction is the root *(not runner-verified — see Testing)*.
+**`db.transaction(fn)` with two queries** — the transaction is the root:
 
 ```text
 db.prisma.transaction
@@ -113,12 +96,10 @@ db.prisma.transaction
 │   └── db.prisma.statement
 └── db.prisma.orm-call
     └── db.prisma.statement
+```
 
-
-Statement naming. beforeEncode renames the statement span to plan.sql, so the final Sentry waterfall shows the actual SQL text (with placeholders). The activity id is prisma.activity.id; the SQL text is also db.query.text. (Asserted by tests.)
-
-Row counts. When a statement result has returns: 'rows', db.response.returned_rows is set. When it has returns: 'stats', db.response.affected_rows is set.
-
+- **Statement naming:** `beforeEncode` renames the statement span to `plan.sql`, so the final Sentry waterfall shows the actual SQL text (with placeholders). The activity id is `prisma.activity.id`; the SQL text is also `db.query.text`.
+- **Row counts:** When a statement result has `returns: 'rows'`, `db.response.returned_rows` is set. When it has `returns: 'stats'`, `db.response.affected_rows` is set.
 
 ## Capturing errors
 
@@ -132,7 +113,7 @@ The exception is **not** present in the middleware's result object, so it cannot
 
 ```typescript
 try {
-  await db.user.findUnique({ where: { id } });
+  await db.orm.public.User.firstOrThrow({ id });
 } catch (error) {
   Sentry.captureException(error); // ← capture here, not in the middleware
 }
@@ -151,11 +132,10 @@ The middleware implements `activityFinalized` so it can surface transaction roll
 
 ## Testing
 
-The middleware can be tested **without a database**. Prisma 8 exposes `startTransactionActivity` and `executeStatement` from `@prisma/orm-framework/components/runtime` — they run the real hook pipeline with real contexts.
+The middleware can be tested **without a database**. Prisma 8 exposes `startTransactionActivity`, `startClientActivity`, and `executeStatement` from `@prisma/orm-framework/components/runtime` — they run the real hook pipeline with real contexts.
 
 ```typescript
-import { executeStatement, startTransactionActivity }
-  from '@prisma/orm-framework/components/runtime';
+import { executeStatement, startTransactionActivity } from '@prisma/orm-framework/components/runtime';
 
 const context = {
   contract: {}, mode: 'strict', now: () => Date.now(),
@@ -173,16 +153,16 @@ await executeStatement(
 );
 await tx.end({ by: 'commit', outcome: 'succeeded' });
 
-// Assert the recorded span tree via a fake Sentry (see test/fake-sentry.ts).
+// Assert the recorded span tree via a fake Sentry (see src/test/fake-sentry.ts).
 expect(recordedSpans).toEqual([
   { name: 'db.prisma.transaction', parent: undefined },
   { name: 'db.prisma.statement',   parent: 'db.prisma.transaction' },
 ]);
 ```
 
-The test suite (26 tests) covers:
+The test suite (27 tests) covers:
 
-- **Span tree** — nesting under transactions; nesting when `shouldTrace` skips an `orm-call`; 3-level parent walk
+- **Span tree** — 3-level `transaction → orm-call → statement` nesting via the framework runner; nesting when `shouldTrace` skips an `orm-call`; 3-level parent walk
 - **Span naming** — `plan.sql` as the name via `beforeEncode`; `db.query.text`; `db.system.name` `postgres` → `postgresql` mapping and passthrough (`sqlite`, `mysql`); no `plan.params` leak
 - **Outcomes** — `succeeded` / `stopped` / `failed` for statements; `succeeded` / `stopped` / `failed` for `orm-call`; `committed` / `rolled-back` / `unknown` for transactions; unexpected outcome strings route to the ERROR `default` branch
 - **Row counts** — `db.response.returned_rows` and `db.response.affected_rows`
@@ -190,17 +170,16 @@ The test suite (26 tests) covers:
 - **Hook safety** — `customAttributes(activity)` receives the activity; a throwing `customAttributes` does not fail the query and produces a structured `ctx.log.warn` event
 - **Edge cases** — SDK throws during span creation (query still succeeds); `activityEnded` with no stored span; parallel transactions produce independent trees
 
-
 ### End-to-end testing against a real Sentry project
 
 When running a standalone script against a real Sentry project (e.g., using `tsx` or `node`), call `await Sentry.flush(5000)` before the process exits. Sentry batches spans asynchronously; a process that exits immediately will silently drop them.
 
-The middleware has been verified end-to-end against a real Sentry project and a real PostgreSQL database, confirming:
+The middleware has been verified end-to-end against a real Sentry project and a real PostgreSQL database (see [example/my-sentry-app](example/my-sentry-app)), confirming:
+
 - Span nesting (`transaction → orm-call → statement`).
 - SQL text naming (`SELECT ...`, `INSERT ...`) and `db.query.text` attributes.
 - Failed queries mark the span as `ERROR` without duplicating the exception (the exception remains in the caller's `try/catch`).
 - Rolled-back transactions correctly fire `activityFinalized` and mark the transaction span as `ERROR`.
-
 
 ## License
 
