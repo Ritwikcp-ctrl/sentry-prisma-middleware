@@ -20,15 +20,15 @@
     "migration:status": "prisma migration status"
   },
   "dependencies": {
-    "@prisma/orm-postgres": "^8.0.0-rc.19",
+    "@prisma/orm-postgres": "^8.0.1",
     "@sentry/node": "^11.8.0",
     "dotenv": "^17.4.2",
-    "prisma-orm-sentry": "file:../..",
+    "prisma-orm-extension-sentry": "file:../..",
     "temporal-polyfill": "^1.0.5"
   },
   "devDependencies": {
     "@types/node": "^26.6.4",
-    "prisma": "^8.0.0-rc.19",
+    "prisma": "^8.0.1",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3"
   }
