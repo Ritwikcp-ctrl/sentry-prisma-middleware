@@ -1,6 +1,6 @@
 # Sentry Middleware Example App
 
-This is a runnable Prisma 8 application used to test and verify the `prisma-orm-sentry` package locally.
+This is a runnable Prisma 8 application used to test and verify the `prisma-orm-extension-sentry` package locally.
 
 It demonstrates the middleware capturing the Prisma 8 activity tree and mapping it to Sentry spans (`transaction` → `orm-call` → `statement`).
 

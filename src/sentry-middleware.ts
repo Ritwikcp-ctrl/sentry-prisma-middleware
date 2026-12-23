@@ -11,6 +11,8 @@ import type {
   Activity,
   ActivityEndedResult,
   ActivityFinalizedResult,
+} from '@prisma/orm-framework/components/runtime';
+import type {
   SqlMiddleware,
   SqlMiddlewareContext,
 } from '@prisma/orm-family-sql/runtime';

@@ -1,4 +1,4 @@
-# prisma-orm-sentry
+# prisma-orm-extension-sentry
 
 A community middleware for [Prisma ORM 8](https://www.prisma.io/) that maps Prisma's internal **activity tree** directly to Sentry traces and spans.
 
@@ -20,12 +20,13 @@ This middleware hooks directly into Prisma's `activityStarted`, `beforeEncode`, 
 ## Installation
 
 ```bash
-npm install prisma-orm-sentry
+npm install prisma-orm-extension-sentry
 ```
 
 **Peer dependencies:**
 
-- `@prisma/orm-family-sql` `^8.0.0-rc.19` — the base SQL-family package re-exported by both the Postgres and SQLite adapters. You do **not** need to install it separately when using `@prisma/orm-postgres` or `@prisma/orm-sqlite`.
+- `@prisma/orm-family-sql` `^8.0.1` — the base SQL-family package re-exported by both the Postgres and SQLite adapters. You do **not** need to install it separately when using `@prisma/orm-postgres` or `@prisma/orm-sqlite`.
+- `@prisma/orm-framework` `^8.0.1` — the Prisma 8 framework runtime package (also included automatically with `@prisma/orm-postgres` and `@prisma/orm-sqlite`).
 - `@sentry/node` `^11.8.0`
 
 **Node.js requirement:** `>=22.18.0` (Prisma 8 runtime requirement).
@@ -39,7 +40,7 @@ import 'dotenv/config';
 import * as Sentry from '@sentry/node';
 import postgres from '@prisma/orm-postgres/runtime';
 import { contractFromJson } from '@prisma/orm-postgres/static';
-import { sentryMiddleware } from 'prisma-orm-sentry';
+import { sentryMiddleware } from 'prisma-orm-extension-sentry';
 import type { Contract } from './contract.d';
 import contractJson from './contract.json' with { type: 'json' };
 

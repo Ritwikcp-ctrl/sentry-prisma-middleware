@@ -1,6 +1,6 @@
 {
-  "name": "prisma-orm-sentry",
-  "version": "1.0.0",
+  "name": "prisma-orm-extension-sentry",
+  "version": "3.1.0",
   "description": "Sentry middleware for Prisma ORM 8. Maps Prisma activity trees to Sentry span trees with filtering and custom attributes.",
   "author": "Tejas|Developer",
   "license": "ISC",
@@ -42,15 +42,16 @@
     "test:watch": "vitest"
   },
   "peerDependencies": {
-    "@prisma/orm-family-sql": "^8.0.0-rc.19",
+    "@prisma/orm-family-sql": "^8.0.1",
+    "@prisma/orm-framework": "^8.0.1",
     "@sentry/node": "^11.8.0"
   },
   "devDependencies": {
-    "@prisma/orm-family-sql": "^8.0.0-rc.19",
-    "@prisma/orm-framework": "^8.0.0-rc.19",
+    "@prisma/orm-family-sql": "^8.0.1",
+    "@prisma/orm-framework": "^8.0.1",
     "@sentry/node": "^11.8.0",
     "@types/node": "^26.6.5",
-    "prisma": "^8.0.0-rc.19",
+    "prisma": "^8.0.1",
     "rimraf": "^6.0.1",
     "typescript": "^6.0.3",
     "vitest": "^5.0.5"
